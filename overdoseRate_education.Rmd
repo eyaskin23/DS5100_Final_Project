@@ -1,0 +1,135 @@
+---
+title: "Final Project"
+author: "Hugh Cole"
+date: "2026-12-07"
+output: html_document
+---
+
+# Setup
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Libraries
+
+```{r libraries, message = FALSE}
+library(tidyverse)
+library(tidycensus)
+library(dplyr)
+library(purrr)
+library(tigris)
+library(tidyverse) 
+library(modelr)
+library(mlbench)
+```
+
+## Including Plots
+
+```{r}
+county_deathrates <- read_csv("deathrates_county.csv")
+state_deathrates <- read_csv("deathrates_state.csv")
+
+```
+
+
+```{r pressure, echo=FALSE}
+vars <- c(
+          edu_total = "B15003_001",
+          edu_hs = "B15003_017",
+          edu_ged = "B15003_018",
+          edu_somecol1 = "B15003_019",
+          edu_somecol2 = "B15003_020",
+          edu_assoc = "B15003_021",
+          edu_bach = "B15003_022",
+          edu_masters = "B15003_023",
+          edu_prof = "B15003_024",
+          edu_phd = "B15003_025"
+)
+
+lt_hs <- sprintf("B15003_%03d", 2:16)       
+names(lt_hs) <- paste0("edu_lths", 2:16)    
+vars <- c(vars, lt_hs)
+
+years <- 2019:2024
+
+dt <- map_dfr(years, ~ get_acs("county", variables = vars,
+                               year = .x, survey = "acs5", output = "wide") |>
+                mutate(year = .x))
+
+dt$state_fips <- substr(dt$GEOID, 1, 2)
+dt$state <- fips_codes$state[match(dt$state_fips, fips_codes$state_code)]
+
+dt <- dt |>
+  mutate(
+    pct_hs_or_ged = (edu_hsE + edu_gedE) / edu_totalE,
+    pct_bach_plus = (edu_bachE + edu_mastersE + edu_profE + edu_phdE) / edu_totalE
+  )
+```
+
+```{r}
+overdose <- county_deathrates |>
+  filter(ucd_code == "D1") |>
+  mutate(
+    GEOID = sprintf("%05d", county_code),
+    deaths = as.numeric(deaths),
+    rate = as.numeric(rate)
+  ) |>
+  select(GEOID, Year, od_deaths = deaths, od_rate = rate, od_pop = population)
+
+combined <- dt |>
+  inner_join(overdose, by = c("GEOID", "year" = "Year"))
+
+
+```
+
+```{r}
+model_df <- combined |>
+  filter(year == 2023) |>
+  mutate(
+    less_hs  = 100 * rowSums(across(starts_with("edu_lths") & ends_with("E"))) / edu_totalE,
+    hs_ged   = 100 * (edu_hsE + edu_gedE) / edu_totalE,
+    some_col = 100 * (edu_somecol1E + edu_somecol2E) / edu_totalE,
+    assoc    = 100 * edu_assocE / edu_totalE,
+    bach     = 100 * edu_bachE / edu_totalE,
+    grad     = 100 * (edu_mastersE + edu_profE + edu_phdE) / edu_totalE,
+    bach_plus = bach + grad
+  ) |>
+  select(GEOID, od_rate, less_hs, hs_ged, some_col, assoc, bach, grad, bach_plus) |>
+  na.omit()
+
+```
+
+
+```{r}
+fit_log <- lm(log(od_rate) ~ bach_plus, data = model_df)
+summary(fit_log)
+```
+
+```{r}
+b <- coef(fit_log)["bach_plus"]
+pct <- 100 * (exp(b) - 1)
+pct
+```
+
+```{r}
+model_df |>
+  pivot_longer(cols = c(hs_ged, assoc, bach, grad),
+               names_to = "education", values_to = "pct") |>
+  ggplot(aes(x = pct, y = log(od_rate))) +
+  geom_point(alpha = 0.3) +
+  facet_wrap(~education, scales = "free_x") +
+  geom_smooth(method = "lm")
+
+full <- lm(log(od_rate) ~ less_hs + hs_ged + some_col + assoc + bach,
+           data = model_df)
+summary(full)
+step(full, scope = list(lower = ~ less_hs, upper = ~ less_hs +
+                       hs_ged + some_col + assoc + bach), direction = "backward")
+```
+
+
+```{r}
+round(100 * (exp(coef(full)[-1]) - 1), 2)
+```
+
