@@ -1,0 +1,316 @@
+
+---
+title: "County-Level Socioeconomic Analysis"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE
+)
+
+library(tidycensus)
+library(dplyr)
+library(purrr)
+library(ggplot2)
+library(tigris)
+library(corrplot)
+```
+
+# 1. Data Collection
+
+The data used in this analysis comes from the American Community Survey (ACS), covering county-level socioeconomic characteristics from 2019 to 2024.
+
+## Census Variables
+
+```{r census-variables}
+vars <- c(
+  # Original variables
+  med_hh_inc = "B19013_001",
+  per_cap = "B19301_001",
+  pov_univ = "B17001_001",
+  pov_below = "B17001_002",
+  pop = "B01003_001",
+  median_age = "B01002_001",
+  labor_force = "B23025_003",
+  unemployed = "B23025_005",
+  total_households = "B22001_001",
+  snap_households = "B22001_002",
+  occupied_housing = "B25003_001",
+  renter_occ = "B25003_003",
+
+  # Education
+  edu_pop = "B15003_001",
+  bachelors = "B15003_022",
+  masters = "B15003_023",
+  professional = "B15003_024",
+  doctorate = "B15003_025",
+
+  # Housing
+  median_rent = "B25064_001",
+  median_home_value = "B25077_001",
+  rent_percent_income = "B25071_001",
+  owner_occ = "B25003_002",
+
+  # Economic conditions
+  gini_index = "B19083_001",
+  med_family_inc = "B19113_001",
+  ssi_households = "B19056_002",
+
+  # Accessibility
+  no_internet = "B28002_013",
+  no_vehicle = "B08201_002",
+  work_from_home = "B08301_021",
+
+  # Demographics
+  foreign_born = "B05002_013",
+  white_pop = "B02001_002",
+  black_pop = "B02001_003",
+  asian_pop = "B02001_005",
+  hispanic_pop = "B03003_003"
+)
+
+years <- 2019:2024
+```
+
+## Retrieve Census Data
+
+```{r collect-data, cache=TRUE}
+readRenviron("~/.Renviron")
+
+dt <- purrr::map_dfr(
+  years,
+  ~ get_acs(
+    "county",
+    variables = vars,
+    year = .x,
+    survey = "acs5",
+    output = "wide"
+  ) %>%
+    mutate(year = .x)
+)
+```
+
+## Add State Information
+
+```{r state-information}
+dt$state_fips <- substr(dt$GEOID, 1, 2)
+
+dt$state <- tigris::fips_codes$state[
+  match(dt$state_fips,
+        tigris::fips_codes$state_code)
+]
+```
+
+## Export Dataset
+
+```{r export-data}
+write.csv(
+  dt,
+  "~/DS5110/socioeconomic_county.csv",
+  row.names = FALSE
+)
+```
+
+# 2. Data Processing
+
+Percentages are calculated instead of using raw population counts to allow for meaningful comparisons between counties of different population sizes.
+
+```{r calculate-percentages}
+dt <- dt %>%
+  mutate(
+    poverty_rate =
+      pov_belowE / pov_univE * 100,
+
+    unemployment_rate =
+      unemployedE / labor_forceE * 100,
+
+    college_educated_rate =
+      (bachelorsE + mastersE +
+       professionalE + doctorateE) /
+      edu_popE * 100,
+
+    snap_rate =
+      snap_householdsE / total_householdsE * 100,
+
+    renter_rate =
+      renter_occE / occupied_housingE * 100,
+
+    homeowner_rate =
+      owner_occE / occupied_housingE * 100,
+
+    no_internet_rate =
+      no_internetE / total_householdsE * 100,
+
+    no_vehicle_rate =
+      no_vehicleE / total_householdsE * 100,
+
+    foreign_born_rate =
+      foreign_bornE / popE * 100
+  )
+```
+
+## Filter Data for 2024
+
+Filter the data for 2024 out of the five-year estimates to avoid treating overlapping estimates from consecutive years as independent observations.
+
+```{r filter-data}
+data2024 <- dt %>%
+  filter(year == 2024)
+```
+
+# 3. Simple Linear Regression
+
+The first model investigates the relationship between educational attainment and poverty rates across U.S. counties.
+
+- Dependent variable: Poverty rate
+- Independent variable: College education rate
+
+```{r simple-regression}
+model1 <- lm(
+  poverty_rate ~ college_educated_rate,
+  data = data2024
+)
+
+summary(model1)
+```
+
+## Educational Attainment and Poverty Rate
+
+```{r education-visualization, fig.width=8, fig.height=5}
+ggplot(data2024,
+       aes(x = college_educated_rate,
+           y = poverty_rate)) +
+  geom_point(
+    color = "blue",
+    alpha = 0.4
+  ) +
+  geom_smooth(
+    method = "lm",
+    color = "red"
+  ) +
+  labs(
+    title = "Educational Attainment and Poverty Rate",
+    subtitle = "U.S. Counties, 2024 ACS",
+    x = "College Educated Population (%)",
+    y = "Poverty Rate (%)"
+  ) +
+  theme_minimal()
+```
+
+# 4. Multiple Linear Regression
+
+The multiple linear regression model examines the relationship between poverty rates and several socioeconomic characteristics.
+
+## Clean the Dataset
+
+The dataset is cleaned so that all regression models use the same observations.
+
+```{r clean-data}
+modelData <- data2024 %>%
+  select(
+    poverty_rate,
+    college_educated_rate,
+    unemployment_rate,
+    median_ageE,
+    rent_percent_incomeE,
+    gini_indexE,
+    no_internet_rate,
+    no_vehicle_rate
+  ) %>%
+  filter(
+    if_all(
+      everything(),
+      ~ is.finite(.x) & .x >= 0
+    )
+  ) %>%
+  na.omit()
+```
+
+## Reduced Model
+
+```{r reduced-model}
+model1 <- lm(
+  poverty_rate ~ college_educated_rate,
+  data = modelData
+)
+
+summary(model1)
+```
+
+## Full Model
+
+```{r full-model}
+model2 <- lm(
+  poverty_rate ~ college_educated_rate +
+    unemployment_rate +
+    median_ageE +
+    rent_percent_incomeE +
+    gini_indexE +
+    no_internet_rate +
+    no_vehicle_rate,
+  data = modelData
+)
+
+summary(model2)
+```
+
+# 5. Visualization of Individual Predictors
+
+The following scatterplots visualize the individual relationships between socioeconomic predictors and poverty rates.
+
+```{r predictor-visualizations, fig.width=12, fig.height=8}
+par(mfrow = c(2, 3))
+
+predictors <- c(
+  "college_educated_rate",
+  "unemployment_rate",
+  "median_ageE",
+  "rent_percent_incomeE",
+  "gini_indexE",
+  "no_internet_rate"
+)
+
+for (variable in predictors) {
+
+  plot(
+    modelData[[variable]],
+    modelData$poverty_rate,
+    main = paste("Poverty vs.", variable),
+    xlab = variable,
+    ylab = "Poverty Rate (%)",
+    pch = 16,
+    col = rgb(0, 0, 0.8, 0.2)
+  )
+
+  abline(
+    lm(modelData$poverty_rate ~
+         modelData[[variable]]),
+    col = "red",
+    lwd = 2
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+
+# 6. Correlation Analysis
+
+```{r correlation-matrix, fig.width=10, fig.height=8}
+correlation_matrix <- cor(modelData)
+
+corrplot(
+  correlation_matrix,
+  method = "color",
+  type = "upper",
+  addCoef.col = "black",
+  tl.col = "black",
+  tl.srt = 45,
+  number.cex = 0.7,
+  diag = FALSE
+)
+```
