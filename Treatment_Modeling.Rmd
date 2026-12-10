@@ -1,0 +1,285 @@
+---
+title: "Project_Modelling_DS5110"
+author: "Ben Heep"
+date: "2026-12-07"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyverse)
+library(readr)
+library(tidyr)
+library(fixest)
+library(stringr)
+library(glmnet)
+library(ggrepel)
+library(patchwork)
+
+setwd("~/Desktop/Northeastern Classes - Programming/DS 5110/Project/Project Data")
+
+panel <- read_csv("~/Desktop/Northeastern Classes - Programming/DS 5110/Project/Project Data/panel.csv")
+dt <- panel %>%
+  filter(present == 1)
+```
+
+```{r}
+panel %>%
+  group_by(class) %>%
+  summarize(mean(cost_per_claim, na.rm = TRUE),
+            mean(claims_per_100k, na.rm = TRUE),
+            sd(cost_per_claim, na.rm = TRUE),
+            sd(claims_per_100k, na.rm = TRUE)
+  )
+```
+
+```{r}
+# Part 1: is the drug reported?
+mA <- feglm(present ~ dispensing_rate + log(popE) + median_ageE + pov_rate +
+              unemp_rate + log(med_hh_incE) + snap_share + renter_share | year + state,
+            data = panel, family = "binomial", cluster = ~state, split = ~class)
+summary(mA)
+```
+- higher population makes it much more likely for claims to be present
+
+```{r}
+# Part 2: intensity where reported
+m2 <- feols(log(claims_per_100k) ~ dispensing_rate + median_ageE + pov_rate +
+              unemp_rate + log(med_hh_incE) + snap_share + renter_share | year + state,
+            data = dt, split = ~class)
+# log-transform claims rate to handle right skew
+
+summary(m2)
+```
+
+```{r}
+# cluster by state to account for rows in same state not being independent, due to healthcare policies, treatment funding, etc
+model <- feols(log(claims_per_100k) ~ dispensing_rate + pov_rate + unemp_rate + snap_share + renter_share + 
+                 log(med_hh_incE) + median_ageE  | year + state, data = dt, 
+               cluster = ~state, split = ~class)
+
+summary(model)
+```
+- When we cluster by state, many variables stop being statistically significant
+  - poverty rate for methadone, unemployment rate for methadone, household income for naloxone, snap share for buprenorphine and naloxone, renter share for naloxone
+- Poverty rate greatly increases claim rate for buprenorphine only
+- A higher percentage of the housed population living in rented housing is associated with higher claim rate for buprenorphine and methadone
+- a higher percentage of households being on snap benefits is greatly negatively correlated with higher methadone claim rate
+- a higher median household income is negatively correlated with higher methadone claim rate
+- median age is very slightly correlated with higher rates for all three drugs
+
+
+```{r}
+# How does cost per claim affect the claims rate for each drug, after factoring in socioeconomic variables
+# base model
+m_base <- feols(log(claims_per_100k) ~ log(cost_per_claim) | year + state,
+                data = dt, cluster = ~state, split = ~class)
+summary(m_base)
+
+# add socioeconomic variables
+m_ses <- feols(log(claims_per_100k) ~ log(cost_per_claim) + median_ageE + pov_rate + unemp_rate + log(med_hh_incE) + snap_share + renter_share | year + state, data = dt, cluster = ~state, split = ~class)
+summary(m_ses)
+
+# add dispensing rate
+m_disp <- feols(log(claims_per_100k) ~ log(cost_per_claim) + dispensing_rate + median_ageE + pov_rate + unemp_rate + log(med_hh_incE) + snap_share + renter_share | year + state, data = dt, cluster = ~state, split = ~class)
+summary(m_disp)
+
+# county fixed effects instead of state
+m_county <- feols(log(claims_per_100k) ~ log(cost_per_claim) + median_ageE + pov_rate + unemp_rate + log(med_hh_incE) + snap_share + renter_share | year + county_fips, data = dt, cluster = ~county_fips, split = ~class)
+summary(m_county)
+
+etable(m_base, m_ses, m_disp, m_county,
+       fitstat = ~ n + r2 + wr2)
+```
+
+```{r}
+# filter to counties with population over 40,000
+# around 90% of the US population lives within the 1197 US counties (about a third of all US counties) with over 40,000 people
+setwd("~/Desktop/Northeastern Classes - Programming/DS 5110/Project/Project Data")
+ses <- read_csv("ses.csv")
+
+ses %>%
+  filter(year == 2024) %>%
+  summarize(sum(popE))
+
+ses %>%
+  filter(year == 2024) %>%
+  filter(popE >= 40000) %>%
+  summarize(sum(popE))
+
+panel_pop <- panel %>%
+  filter(
+    popE >= 40000,
+    !is.na(total_claims)) %>%
+  mutate(
+    log_rate = log(claims_per_100k),
+    log_disp = log(dispensing_rate))
+
+panel_pop2 <- panel_pop %>%
+  filter(popE >= 100000)
+
+# write_csv(panel_pop, "panel_pop.csv")
+# n_distinct(panel$county_fips)
+# n_distinct(panel_pop$county_fips)
+# n_distinct(panel_pop2$county_fips)
+```
+
+# Find counties with highest disparity between opioid dispensing and treatment claim rate
+
+```{r}
+soc <- read_csv("~/Desktop/Northeastern Classes - Programming/DS 5110/Project/Project Data/socioeconomic_county.csv")
+
+# County names (panel_pop only has FIPS codes)
+county_names <- soc %>%
+  distinct(GEOID, .keep_all = TRUE) %>%
+  transmute(county_fips = GEOID,
+            county = str_extract(NAME, "^[^,]+") %>%
+              str_remove(" (County|Parish|Borough|Census Area|Municipality)$"))
+
+# Average each county over its reported years, then standardize within drug class
+gaps <- panel_pop %>%
+  group_by(county_fips, state, class) %>%
+  summarise(ld = mean(log_disp), lr = mean(log_rate), n_years = n(), .groups = "drop") %>%
+  filter(n_years >= 3) %>%
+  left_join(county_names, by = "county_fips") %>%
+  mutate(label = paste0(county, ", ", state)) %>%
+  group_by(class) %>%
+  mutate(z_ld = as.numeric(scale(ld)),
+         z_lr = as.numeric(scale(lr)),
+         gap  = z_ld - z_lr) %>%
+  ungroup()
+
+cols <- c(`TRUE` = "#d95f02", `FALSE` = "#1b7f9e")   # orange = high dispensing, low claims
+```
+
+```{r}
+# states with the highest gap between log opioid dispensing rate and log claims rate, by z score
+
+gaps_b <- gaps %>%
+  filter(class == "buprenorphine")
+gaps_m <- gaps %>%
+  filter(class == "methadone")
+gaps_n <- gaps %>%
+  filter(class == "naloxone")
+
+gaps_b %>%
+  group_by(state) %>%
+  summarize(gap = mean(gap)) %>%
+  arrange(desc(gap))
+
+gaps_m %>%
+  group_by(state) %>%
+  summarize(gap = mean(gap)) %>%
+  arrange(desc(gap))
+
+gaps_n %>%
+  group_by(state) %>%
+  summarize(gap = mean(gap)) %>%
+  arrange(desc(gap))
+```
+States with the highest gap between log opioid dispensing rate and log claims rate, by z score, from highest to lowest (top 10):
+- buprenorphine: Kansas, Arkansas, Wyoming, Mississippi, Illinois, South Dakota, Nebraska, Georgia, Missouri, Iowa
+- methadone: Mississippi, Tennessee, Arkansas, West Virginia, Nebraska, Kentucky, Wyoming, Alabama, Louisiana, Illinois
+- naloxone: Nebraska, Kansas, Montana, Louisiana, North Dakota, South Dakota, Idaho, Alabama, Mississippi, Illinois
+
+```{r}
+gaps_b %>%
+  group_by(county_fips) %>%
+  arrange(desc(gap))
+
+gaps_m %>%
+  group_by(county_fips) %>%
+  arrange(desc(gap))
+
+gaps_n %>%
+  group_by(county_fips) %>%
+  arrange(desc(gap))
+```
+
+```{r}
+plots <- list()
+
+for (k in unique(gaps$class)) {
+  g <- filter(gaps, class == k)
+  extremes <- bind_rows(slice_max(g, gap, n = 10), slice_min(g, gap, n = 10))
+  labelled <- bind_rows(slice_max(g, gap, n = 3),  slice_min(g, gap, n = 3))
+
+  p1 <- ggplot(g, aes(z_ld, z_lr)) +
+    geom_abline(linetype = "dashed") +
+    geom_smooth(method = "lm", se = FALSE) +
+    geom_point(colour = "grey70") +
+    geom_point(data = extremes, aes(colour = gap > 0), size = 2.5) +
+    geom_text_repel(data = labelled, aes(label = label, colour = gap > 0)) +
+    scale_colour_manual(values = cols, guide = "none") +
+    labs(x = "Log dispensing rate (z-score)", y = "Log claims per 100k (z-score)") +
+    theme_minimal()
+
+  p2 <- ggplot(extremes, aes(gap, reorder(label, gap), fill = gap > 0)) +
+    geom_col() +
+    scale_fill_manual(values = cols, guide = "none") +
+    labs(x = "Gap: z(log dispensing) minus z(log claims per 100k)", y = NULL) +
+    theme_minimal()
+
+combined <- (p1 | p2) +
+  plot_layout(widths = c(2, 1)) +
+  plot_annotation(title = str_to_title(k))
+
+plots[[k]] <- combined
+
+  print(combined)
+  ggsave(paste0("gap_", k, ".png"), combined,
+         width = 14, height = 7, bg = "white")
+}
+
+fit4 <- lm(z_lr ~ z_ld, data = gaps)
+summary(fit4)
+
+```
+
+Rural counties and rural areas have lower claim rates for all three drugs, suggesting that rural counties have less access to opioid use disorder treatment. This is consistent with outside research, which suggests that 56% of rural counties don't have access to a buprenorphine provider. 
+
+```{r}
+# add population to gaps dataset to see if population affects the gap
+ses_merge <- ses %>%
+  group_by(county_fips) %>%
+  summarize(
+    pop = mean(popE),
+    med_hh_inc = mean(med_hh_incE),
+    pov_rate = mean(pov_rate),
+    unemp_rate = mean(unemp_rate),
+    snap_share = mean(snap_share),
+    renter_share = mean(renter_share),
+    median_age = mean(median_ageE))
+
+gaps_ses <- gaps %>%
+  left_join(ses_merge, by = "county_fips")
+```
+
+```{r}
+# does population impact the gap
+fit_gap_base <- lm(gap ~ pop, data = gaps_ses)
+summary(fit_gap_base)
+```
+
+Just based on population and no other covariates, we see that while it is statistically significant, population alone does not seem to significantly raise or lower the gap in rates.
+
+```{r}
+# add in socioeconomic factors
+fit_gap_total <- lm(gap ~ pop + med_hh_inc + pov_rate + unemp_rate + snap_share + renter_share + median_age, data = gaps_ses)
+summary(fit_gap_total)
+```
+
+```{r}
+fit_gap_final <- step(fit_gap_total, direction = "both")
+summary(fit_gap_final)
+```
+
+Renter share is the only variable not heavily affecting the gap, so based on AIC, it is dropped from the model, and all other covariates are used. 
+
+
+
+
+
