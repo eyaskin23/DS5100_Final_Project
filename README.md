@@ -15,4 +15,18 @@ Goals:
 - Explore relationship between opioid dispensing rate & treatment prescription rate, & their relationship with drug cost & socioeconomic factors
 - All data is aggregated by county & year, from 2019 to 2024
 
+References
 
+CDC – Understanding the Opioid Overdose Epidemic
+
+CDC WONDER
+
+CDC – Overdose Prevention Facts and Statistics
+
+CMS Medicare Part D Prescribers Data
+
+United States Census Bureau – American Community Survey
+
+NPPES NPI Registry
+
+HUD-USPS ZIP Code Crosswalk Files
