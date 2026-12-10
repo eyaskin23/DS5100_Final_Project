@@ -17,16 +17,11 @@ Goals:
 
 References
 
-CDC – Understanding the Opioid Overdose Epidemic
+CDC: Overdose Prevention: https://www.cdc.gov/overdose-prevention/data-research/facts-stats/index.html
+CMS: https://data.cms.gov/provider-summary-by-type-of-service/medicare-part-d-prescribers/medicare-part-…
+Census Bureau: https://data.census.gov/
+Prescriber NPI Files: https://www.census.gov/programs-surveys/acs/technical-documentation.html
+ZIP to County Crosswalk File: https://www.huduser.gov/apps/public/uspscrosswalk/home
+CDC Wonder: https://wonder.cdc.gov/controller/datarequest/D157;jsessionid=D9F390EEC537EEFA344BD37F8AC0
 
-CDC WONDER
 
-CDC – Overdose Prevention Facts and Statistics
-
-CMS Medicare Part D Prescribers Data
-
-United States Census Bureau – American Community Survey
-
-NPPES NPI Registry
-
-HUD-USPS ZIP Code Crosswalk Files
