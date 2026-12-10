@@ -10,6 +10,9 @@ Overdose deaths nearly 10x higher in 2023 than 1999, almost 80% from opioids. So
 play a role in exposure to illicit opioids. Frequent opioid prescriptions can lead to opioid use disorder (OUD), & 
 prescription rates for treatment drugs (buprenorphine, methadone, naloxone) vary across country. 
 
+## Abstract:
+With opioid overdose and opioid use disorder plaguing our country, our project goal is to look at whether county-level opioid access is proportional to access to buprenorphine and naloxone, how the level of access to opioids and treatment relates to overdose rates, and how these patterns change with socioeconomic factors. We combined CDC overdose and opioid dispensing data, CMS Medicare Part D prescribing records, and US Census Bureau socioeconomic measures. We used predictive models to help achieve the results, including fixed effects, ordinary least squares, and Lasso and Ridge regression. We also looked for counties where opioid dispensing far exceeded treatment prescription rates. Counties with higher poverty, unemployment, and SNAP benefits, and lower educational attainment and income tended to have higher overdose death and dispensing rates. However, socioeconomic variables explained little of the variation in dispensing and overdose deaths. Treatment prescribing was only weakly related to dispensing rates and socioeconomic status, and the largest gaps were in very rural counties. These results suggest that socioeconomic factors matter but are not the whole story, and there are many other factors that need to be taken into consideration.
+
 Goals:
 - Analyze effect of socioeconomic factors on overdose death rates
 - Explore relationship between opioid dispensing rate & treatment prescription rate, & their relationship with drug cost & socioeconomic factors
