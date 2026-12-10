@@ -1,0 +1,386 @@
+---
+title: "project-ds5110"
+author: "caroline bourgeois"
+date: "2026-12-01"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+upload data
+```{r}
+county_opioid_dispense_rate <- read.csv('/Users/carolinebourgeois 1/Desktop/DS5110/project/County Opioid Dispensing Rates.csv')
+
+state_bupren_dispense_rate <- read.csv('/Users/carolinebourgeois 1/Desktop/DS5110/project/State Buprenorphine Dispensing Rates.csv')
+
+state_opioid_dispense_rate <- read.csv('/Users/carolinebourgeois 1/Desktop/DS5110/project/State Opioid Dispensing Rates.csv')
+
+state_naloxone_dispense_rate <- read.csv('/Users/carolinebourgeois 1/Desktop/DS5110/project/State Naloxone Dispensing Rates.csv')
+
+death_rate <- read.csv('/Users/carolinebourgeois 1/Desktop/DS5110/project/deathrates.csv')
+
+state_socio <- read.csv('/Users/carolinebourgeois 1/Desktop/DS5110/project/socioeconomic_state.csv')
+
+county_socio <- read.csv('/Users/carolinebourgeois 1/Desktop/DS5110/project/socioeconomic_county.csv')
+```
+
+
+check data
+```{r}
+colnames(county_opioid_dispense_rate)
+head(county_opioid_dispense_rate,20)
+colnames(county_socio)
+head(county_socio,20)
+```
+
+join data
+```{r}
+library(dplyr)
+library(stringr)
+
+socio_clean_county <- county_socio %>%
+  mutate(
+    County = str_remove(
+      NAME,
+      " County,.*| Borough,.*| Census Area,.*| Parish,.*"),
+    State = str_extract(NAME, "(?<=, ).*$"))
+
+# socio_clean_county %>%
+#  filter(str_detect(NAME, "Aleutians East|Aleutians West")) %>%
+#  select(NAME, County, State, year)
+
+
+opioid_clean_county <- county_opioid_dispense_rate %>%
+  mutate(
+    County = str_remove(
+      COUNTY_NAME,
+      " County| Parish| Borough| Census Area"),
+    State = STATE_NAME)
+
+
+opioid_clean_county %>%
+  count(County, State, Year) %>%
+  filter(n > 1)
+
+
+socio_clean_county %>%
+  count(County, State, year) %>%
+  filter(n > 1)
+
+
+# join on county, state, year
+
+combined_num2 <- opioid_clean_county %>% inner_join(socio_clean_county, by = c("County", "State", "Year"="year"),
+                                                    relationship = "one-to-one")
+colnames(combined_num2)
+head(combined_num2, 12)
+
+head(opioid_clean_county, 20)
+head(socio_clean_county, 12)
+colSums(is.na(combined_num2))
+
+dim(combined_num2)
+
+```
+
+
+all yr models - single predictor
+```{r}
+combined_num2 <- combined_num2 %>% mutate(pov_rateE=(pov_belowE / pov_univE) * 100)
+
+pov_rate_opioid <- combined_num2 %>%
+  select(County,State,Year,
+    Opioid.Dispensing.Rate,pov_rateE)
+
+pov_rate_opioid <- pov_rate_opioid %>%
+  mutate(Opioid.Dispensing.Rate = as.numeric(na_if(Opioid.Dispensing.Rate,'Data unavailable' )))
+pov_all_model <- lm(Opioid.Dispensing.Rate ~ pov_rateE, data=pov_rate_opioid)
+summary(pov_all_model)
+
+snap_opiod <- combined_num2 %>%
+  select(
+    County, State, Year, Opioid.Dispensing.Rate, snap_householdsE, total_householdsE) %>%
+  mutate(Opioid.Dispensing.Rate = as.numeric(
+      na_if(Opioid.Dispensing.Rate, "Data unavailable")), snap_rateE = (snap_householdsE / total_householdsE) *100)
+
+snap_all_model <- lm(Opioid.Dispensing.Rate ~ snap_rateE, data=snap_opiod)
+summary(snap_all_model)
+
+
+unemploy_opioid <- combined_num2 %>%
+  select(County, State, Year, Opioid.Dispensing.Rate, 
+         unemployedE, labor_forceE) %>%
+  mutate(Opioid.Dispensing.Rate = as.numeric(
+      na_if(Opioid.Dispensing.Rate, "Data unavailable")), 
+      unemploy_rateE = (unemployedE / labor_forceE) *100)
+
+unemploy_all_model <- lm(Opioid.Dispensing.Rate ~ unemploy_rateE, data=unemploy_opioid)
+summary(unemploy_all_model)
+
+
+
+hh_inc_opioid <- combined_num2 %>%
+  select(County, State, Year, Opioid.Dispensing.Rate, 
+         med_hh_incE) %>%
+  mutate(Opioid.Dispensing.Rate = as.numeric(
+      na_if(Opioid.Dispensing.Rate, "Data unavailable")))
+
+hh_inc_all_model <- lm(Opioid.Dispensing.Rate ~ med_hh_incE, data=hh_inc_opioid)
+summary(hh_inc_all_model)
+
+
+```
+
+
+all year model -multi, AIC, PCA
+```{r}
+combo_all_yr_data <- hh_inc_opioid %>%
+  select(County, State, Year, Opioid.Dispensing.Rate, med_hh_incE) %>%
+  inner_join(
+    pov_rate_opioid %>% select(County, State, Year, pov_rateE),
+    by = c("County", "State", "Year")
+  ) %>%
+  inner_join(
+    unemploy_opioid %>% select(County, State, Year, unemploy_rateE),
+    by = c("County", "State", "Year")
+  ) %>%
+  inner_join(
+    snap_opiod %>% select(County, State, Year, snap_rateE),
+    by = c("County", "State", "Year")
+  ) %>%
+  na.omit()
+
+multi_all_yr_model <- lm(
+  Opioid.Dispensing.Rate ~ med_hh_incE + pov_rateE +
+unemploy_rateE + snap_rateE, data = combo_all_yr_data)
+
+summary(multi_all_yr_model)
+
+
+all_yr_step_model <- step(
+  multi_all_yr_model,
+  direction = "both")
+summary(all_yr_step_model)
+
+
+pca_all_yr_model <- prcomp(
+  combo_all_yr_data %>%
+    select(
+      med_hh_incE,
+      pov_rateE,
+      unemploy_rateE,
+      snap_rateE
+    ),
+  center = TRUE,
+  scale. = TRUE
+)
+
+summary(pca_all_yr_model)
+pca_all_yr_model$rotation
+
+```
+
+
+single predictor & opioid rates graphs
+```{r}
+library(tidyr)
+combo_all_yr_long <- combo_all_yr_data %>%
+  select(
+    Opioid.Dispensing.Rate, med_hh_incE, pov_rateE,
+    unemploy_rateE, snap_rateE
+  ) %>%
+  pivot_longer(
+    cols = c(med_hh_incE, pov_rateE,
+    unemploy_rateE, snap_rateE),
+    names_to = "Predictor",
+    values_to = "Value"
+  )
+
+ggplot(combo_all_yr_long, aes(x = Value, y = Opioid.Dispensing.Rate)) +
+  geom_point(alpha = 0.15, size = 0.5) +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  facet_wrap(~ Predictor, scales = "free_x") +
+  labs(
+    title = "socioeconomic variables vs. opioid dispensing rate",
+    x = "socioeconomic variables",
+    y = "opioid dispensing rate"
+  ) +
+  theme_minimal()
+```
+
+
+linear regression: PC1 PC2
+```{r}
+# extract scores for PC1 and PC2 into df
+combo_all_yr_data$PC1 <- pca_all_yr_model$x[, 1]
+combo_all_yr_data$PC2 <- pca_all_yr_model$x[, 2]
+
+# fit lin reg with PC1, PC2, and year
+pca_lin_reg_model <- lm(Opioid.Dispensing.Rate ~ PC1 + PC2 + factor(Year), 
+                data = combo_all_yr_data)
+
+summary(pca_lin_reg_model)
+```
+ **PC1: opioid dispense rate strong positive relationship with socioeconomic distress**
+ For every 1-unit increase in PC1 (higher poverty/unemployment/SNAP usage and lower income)
+  * opioid dispensing rate increases by aprox 2.20 units. 
+  * because PC1 captures 71.03% of the total socioeconomic variance
+    * this confirms that overall economic hardship has a statistically significant positive association with opioid dispense rate
+    
+**PC2**
+PC2 (explains 16.48% of variance) is orthogonal to PC1
+  * PC2 needs to be uncorrelated (orthogonal) with PC1
+  * so PC2 must capture the residual variation: how counties differ after accounting for standard economic hardship
+  * PC2 isolates counties that break poverty pattern
+  * highlights places where median income AND unemployment higher - poverty and SNAP remain low
+
+**year to year downward trend**
+Controlling for socioeconomic conditions (PC1 and PC2), every year from 2020 through 2024 shows a statistically significant downward trend relative to the baseline year:
+  * 2020: -1.9181 ($p = 0.00565$)
+  * 2021: -2.5699 ($p = 0.00022$)
+  * 2022: -3.8063 ($p = 5.20 \times 10^{-8}$)
+  * 2023: -4.9821 ($p = 1.22 \times 10^{-12}$)
+  * 2024: -5.9334 ($p < 2 \times 10^{-16}$)
+  * Conclusion: opioid dispense rates have dropped each year across 2020–2024 regardless of county socioeconomic status
+  
+**overall conclusions**
+socioeconomic effect (PC1): comparing counties in any year
+  * holding the year constant, counties facing greater economic hardship (higher poverty, higher SNAP usage, higher unemployment,       and lower median income) have statistically higher opioid dispense rates than wealthier, lower-hardship counties
+  * a county with high PC1 score has higher opioid rate than county with a low PC1 score
+
+year effect (factor(Year)): downward trend
+  * holding socioeconomic conditions constant, nationwide opioid dispense rates have statistically significant decline every year       from 2020 to 2024 relative to the baseline
+  * downward trend represents broader national changes, like stricter prescribing guidelines, state/federal regulations, increased      public health awareness, or policies that reduced prescription volumes across the board
+
+overall dispense baseline drops
+  * every county's baseline dispense rate moved downward from 2020 to 2024
+  * even though overall dispense rates dropped for all counties, economic distress counties still have consistently higher rate than     economic privileged counties 
+  
+ex: high poverty county in 2024 has a lower dispense rate than same county in 2020 (due to year effect)
+  but still higher dispense rate in 2024 than a low poverty county in 2024 (due to PC1 effect)
+
+
+PC1 graph  
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# low hardship = bottom 3rd
+# middle harship =  middle third
+# high hardship = top third
+
+hardship_df <- combo_all_yr_data %>%
+  filter(Year >= 2019, Year <= 2024) %>%
+  mutate(hardship_tier = cut(
+    PC1, breaks = quantile(PC1, c(0, 1/3, 2/3, 1), na.rm = TRUE),
+    labels = c("low hardship", "middle hardship", "high hardship"),
+    include.lowest = TRUE)) %>%
+  group_by(Year, hardship_tier) %>%
+  summarise(median_rate = median(Opioid.Dispensing.Rate), .groups = "drop")
+
+
+ggplot(hardship_df, aes(x = Year, y = median_rate, color = hardship_tier)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_x_continuous(breaks = 2019:2024) +
+  scale_color_manual(values = c("#1b9e77", "#7570b3", "#d95f02")) +
+  labs(
+    title = "median opioid dispensing rate by economic hardship",
+    subtitle = "low hardship = bottom third\nmiddle hardship = middle third\nhigh hardship = top third",
+    x = "year",
+    y = "median opioid dispensing rate",
+    color = "economic hardship")
+
+```
+all three hardship tiers showed median opioid dispense rates declining from 2019 to 2024. High and middle hardship counties showed similar opioid dispense rates in 2023, while low hardship remianed the lowest rates
+
+
+PC2 graph
+```{r}
+pc2_df <- combo_all_yr_data %>%
+  filter(Year >= 2019, Year <= 2024) %>%
+  mutate(pc2_tier = cut(
+    PC2, breaks = quantile(PC2, c(0, 1/3, 2/3, 1), na.rm = TRUE),
+    labels = c("low PC2", "middle PC2", "high PC2"),
+    include.lowest = TRUE)) %>%
+  group_by(Year, pc2_tier) %>%
+  summarise(median_rate = median(Opioid.Dispensing.Rate), .groups = "drop")
+
+ggplot(pc2_df, aes(x = Year, y = median_rate, color = pc2_tier)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_x_continuous(breaks = 2019:2024) +
+  scale_color_manual(values = c("#1b9e77", "#7570b3", "#d95f02")) +
+  labs(
+    title = "Median Opioid Dispensing Rate by PC2 Tier",
+    subtitle = "High PC2 = higher income & unemployment, lower poverty & SNAP",
+    x = "Year",
+    y = "Median Opioid Dispensing Rate",
+    color = "PC2 tier")
+```
+
+poverty rate opioids boxplot
+```{r}
+library(ggplot2)
+library(dplyr)
+
+poverty_box <- combo_all_yr_data %>%
+  mutate(
+    poverty_split = cut(
+      pov_rateE,
+      breaks = quantile(pov_rateE, probs = c(0, 1/3, 2/3, 1), na.rm = TRUE),
+      labels = c("low poverty tier", "middle poverty tier", "high poverty tier"),
+      include.lowest = TRUE))
+
+ggplot(poverty_box, aes(x = poverty_split, y = Opioid.Dispensing.Rate, fill = poverty_split)) +
+  geom_boxplot(alpha = 0.5, outlier.alpha = 0.5, outlier.size = 1) +
+  scale_fill_manual(
+    values = c(
+      "low poverty tier"    = "#1b9e77",
+      "middle poverty tier" = "#7570b3",
+      "high poverty tier"   = "#d95f02")) +
+  labs(
+    title = "opioid dispensing rate by poverty rate",
+    subtitle = "low poverty = bottom third\nmiddle poverty = middle third\nhigh poverty = top third",
+    x = "poverty rate",
+    y = "opioid dispense rate")
+```
+* the median opioid dispense rates increased as you move from low poverty, to middle, to high. middle and high poverty counties have similar opioid dispense rates, while high poverty counties have slightly lower rates.
+
+* variability: the low poverty box is shortest and the whisker also reach the shortest point, so the low poverty counties have less variability in opioid dispense rates than the middle and high income counties.
+
+
+income and opioid boxplot
+```{r}
+library(ggplot2)
+library(dplyr)
+
+income_box <- combo_all_yr_data %>%
+  mutate(
+    income_split = cut(
+      med_hh_incE,
+      breaks = quantile(med_hh_incE, probs = c(0, 1/3, 2/3, 1), na.rm = TRUE),
+      labels = c("low income tier", "middle income tier", "high income tier"),
+      include.lowest = TRUE))
+
+ggplot(income_box, aes(x = income_split, y = Opioid.Dispensing.Rate, fill = income_split)) +
+  geom_boxplot(alpha = 0.5, outlier.alpha = 0.5, outlier.size = 1) +
+  scale_fill_manual(
+    values = c(
+      "low income tier"    = "#1b9e77",
+      "middle income tier" = "#7570b3",
+      "high income tier"   = "#d95f02")) +
+  labs(
+    title = "opioid dispensing rate by median household income ",
+    subtitle = "low income = bottom third\nmiddle income = middle third\nhigh income = top third",
+    x = "median household income",
+    y = "opioid dispense rate")
+
+```
+* the median opioid dispense rates decrease as you move from low income, to middle, to high. low and middle income counties have similar opioid dispense rates, while high income counties have slightly lower rates.
+
+* variability: the low-income box is tallest and the whisker also reach the tallest point, so the low income counties have more variability in opioid dispense rates than the middle and high income counties. 
+
+------------------------------------------------------------------------------------------------------------------------------------
