@@ -211,9 +211,6 @@ exp(l2_c2)
 pred_l1 <- predict(cvfit,  test_x, s = "lambda.min", type = "response") * 100000
 pred_l2 <- predict(cvfit2, test_x, s = "lambda.min", type = "response") * 100000
 
-spar %>%
-  select(deaths, population) %>%
-  summarize(deathrate = (sum(deaths) / sum(population)) * 100000)
 
 # testing RMSE
 # L1
