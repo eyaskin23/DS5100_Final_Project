@@ -222,7 +222,7 @@ sqrt(mean((test$rate - pred_l2)^2))
 # 19.320
 
 
-# Both models seem to predict similarly. L1 could be considered more accurate,
-# as it has similar results while dropping a predictor and even drops 2 predictors.
+# Both models seem to predict similarly.
+# L1 has similar results while dropping a predictor and even drops 2 predictors.
 # after checking RMSE, the L2 lambda.min model gives the lowest possible RMSE.
 # This will be the model I move forward with
